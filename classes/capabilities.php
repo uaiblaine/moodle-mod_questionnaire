@@ -258,6 +258,18 @@ class capabilities {
     }
 
     /**
+     * True if the current user's results may be compared with those of all participants.
+     *
+     * In separate groups, this needs access to all groups.
+     *
+     * @return bool
+     */
+    public function can_compare_with_all_participants(): bool {
+        $groupmode = groups_get_activity_groupmode($this->questionnaire->coursemodule(), $this->questionnaire->course());
+        return $groupmode != SEPARATEGROUPS || $this->can_view_all_groups();
+    }
+
+    /**
      * True if the specified user is allowed to take this questionnaire right now.
      *
      * @param int $userid
@@ -291,7 +303,7 @@ class capabilities {
         }
 
         $lastsubmitted = (int)$attempt->get('submitted');
-        $timenow = time();
+        $timenow = \core\di::get(\core\clock::class)->time();
 
         switch ($this->questionnaire->qtype()) {
             case questionnaire::QTYPE_UNLIMITED:
@@ -305,8 +317,8 @@ class capabilities {
                     (date('Yz', $lastsubmitted) < date('Yz', $timenow));
 
             case questionnaire::QTYPE_WEEKLY:
-                return (date('Y', $lastsubmitted) < date('Y', $timenow)) ||
-                    (date('YW', $lastsubmitted) < date('YW', $timenow));
+                // The ISO week can belong to the previous or next calendar year, so compare it with its own year ('o').
+                return date('oW', $lastsubmitted) < date('oW', $timenow);
 
             case questionnaire::QTYPE_MONTHLY:
                 return (date('Y', $lastsubmitted) < date('Y', $timenow)) ||

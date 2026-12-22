@@ -204,6 +204,40 @@ class behat_mod_questionnaire extends behat_base {
     }
 
     /**
+     * Drags an element with the mouse held down long enough for a real drag, then drops it on another.
+     *
+     * Core's "I drag ... and I drop it in ..." step is quicker than core/sortable_list's 500 ms delay
+     * before it creates the drag proxy, so it never tests a drop while the proxy is in the list.
+     *
+     * @When /^I hold and drag "([^"]*)" "([^"]*)" and I drop it on "([^"]*)" "([^"]*)"$/
+     *
+     * @param string $source The element to drag.
+     * @param string $sourcetype The selector type of the element to drag.
+     * @param string $target The element to drop it on.
+     * @param string $targettype The selector type of the element to drop it on.
+     */
+    public function i_hold_and_drag_and_i_drop_it_on(string $source, string $sourcetype, string $target, string $targettype): void {
+        if (!$this->running_javascript()) {
+            throw new \Behat\Mink\Exception\DriverException('Drag and drop steps require javascript');
+        }
+
+        $webdriver = $this->getSession()->getDriver()->getWebDriver();
+        $sourcenode = $webdriver->findElement(
+            \Facebook\WebDriver\WebDriverBy::xpath($this->find($sourcetype, $source)->getXpath())
+        );
+        $targetnode = $webdriver->findElement(
+            \Facebook\WebDriver\WebDriverBy::xpath($this->find($targettype, $target)->getXpath())
+        );
+
+        $webdriver->action()->clickAndHold($sourcenode)->perform();
+        // Hold past core/sortable_list's 500 ms delay so it creates the drag proxy, as a real drag does.
+        usleep(1000000);
+        $webdriver->action()->moveToElement($targetnode)->perform();
+        $webdriver->action()->release()->perform();
+        $this->wait_for_pending_js();
+    }
+
+    /**
      * Adds a questions and responses to the questionnaire with the provided name.
      *
      * @Given /^"([^"]*)" has questions and responses$/
@@ -793,6 +827,38 @@ class behat_mod_questionnaire extends behat_base {
         $from = $this->get_questionnaire_by_name($fromname);
         $to = $this->get_questionnaire_by_name($toname);
         $DB->set_field('questionnaire_response', 'questionnaireid', $to->id, ['questionnaireid' => $from->id]);
+    }
+
+    /**
+     * Open the current user's own response page compared with a group, as a typed link would, and check it is refused.
+     *
+     * Behat fails any step that ends on an error page, so this step checks the refusal itself and then returns to
+     * the questionnaire's view page.
+     *
+     * @Then /^comparing my response to questionnaire "([^"]*)" with group "([^"]*)" is refused$/
+     * @param string $name questionnaire name.
+     * @param string $groupname
+     */
+    public function comparing_my_response_with_group_is_refused(string $name, string $groupname): void {
+        global $DB;
+        $questionnaire = $this->get_questionnaire_by_name($name);
+        $groupid = $DB->get_field('groups', 'id', ['name' => $groupname, 'courseid' => $questionnaire->course], MUST_EXIST);
+        $url = new moodle_url(
+            '/mod/questionnaire/myreport.php',
+            ['instance' => $questionnaire->id, 'action' => 'vresp', 'group' => $groupid]
+        );
+        $this->getSession()->visit($this->locate_path($url->out_as_local_url(false)));
+
+        $page = $this->getSession()->getPage();
+        if (
+            !$page->find('xpath', "//div[@data-rel='fatalerror']") ||
+            !str_contains($page->getText(), get_string('nopermissions', 'mod_questionnaire'))
+        ) {
+            throw new ExpectationException("Comparing with group '{$groupname}' was not refused", $this->getSession());
+        }
+
+        $cm = $this->get_cm_by_questionnaire_name($name);
+        $this->getSession()->visit($this->locate_path('/mod/questionnaire/view.php?id=' . $cm->id));
     }
 
     /**

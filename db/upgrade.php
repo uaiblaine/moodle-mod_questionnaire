@@ -1513,5 +1513,22 @@ function xmldb_questionnaire_upgrade($oldversion = 0) {
         upgrade_mod_savepoint(true, 2026113102.01, 'questionnaire');
     }
 
+    if ($oldversion < 2026113102.02) {
+        // Remove questions saved without a type when a questionnaire was created from a template or a copy.
+        questionnaire_upgrade_delete_untyped_questions();
+        upgrade_mod_savepoint(true, 2026113102.02, 'questionnaire');
+    }
+
+    if ($oldversion < 2026113103.01) {
+        // Add back the question index dropped when the 'deleted' field was changed to a timestamp.
+        $table = new xmldb_table('questionnaire_question');
+        $index = new xmldb_index('quest_question_sididx', XMLDB_INDEX_NOTUNIQUE, ['surveyid', 'deleted']);
+        if (!$dbman->index_exists($table, $index)) {
+            $dbman->add_index($table, $index);
+        }
+
+        upgrade_mod_savepoint(true, 2026113103.01, 'questionnaire');
+    }
+
     return true;
 }
