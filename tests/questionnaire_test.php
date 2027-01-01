@@ -272,6 +272,54 @@ final class questionnaire_test extends \advanced_testcase {
     }
 
     /**
+     * Asserts count_public_survey_uses() counts the other questionnaires using the survey, only for the original of a
+     * public survey.
+     *
+     * @covers \mod_questionnaire\questionnaire::count_public_survey_uses
+     */
+    public function test_count_public_survey_uses(): void {
+        global $DB;
+        $this->resetAfterTest();
+
+        $generator = $this->getDataGenerator();
+        $qgenerator = $generator->get_plugin_generator('mod_questionnaire');
+        $original = $qgenerator->create_questionnaire(['course' => $generator->create_course()->id]);
+        $sid = $original->surveyid();
+        $copy = $qgenerator->create_questionnaire(['course' => $generator->create_course()->id]);
+        $DB->set_field('questionnaire', 'sid', $sid, ['id' => $copy->id()]);
+
+        // A private survey has no other uses to warn about.
+        $this->assertSame(0, questionnaire::from_instanceid($original->id())->count_public_survey_uses());
+
+        $DB->set_field('questionnaire_survey', 'realm', 'public', ['id' => $sid]);
+        $this->assertSame(1, questionnaire::from_instanceid($original->id())->count_public_survey_uses());
+        // The copy is not the original, so deleting it does not affect anyone else.
+        $this->assertSame(0, questionnaire::from_instanceid($copy->id())->count_public_survey_uses());
+    }
+
+    /**
+     * Asserts public_realm_locked() is true only for the original of a public survey that another questionnaire uses.
+     *
+     * @covers \mod_questionnaire\questionnaire::public_realm_locked
+     */
+    public function test_public_realm_locked(): void {
+        global $DB;
+        $this->resetAfterTest();
+
+        $generator = $this->getDataGenerator();
+        $qgenerator = $generator->get_plugin_generator('mod_questionnaire');
+        $original = $qgenerator->create_questionnaire(['course' => $generator->create_course()->id]);
+        $sid = $original->surveyid();
+        $DB->set_field('questionnaire_survey', 'realm', 'public', ['id' => $sid]);
+        $this->assertFalse(questionnaire::from_instanceid($original->id())->public_realm_locked());
+
+        $copy = $qgenerator->create_questionnaire(['course' => $generator->create_course()->id]);
+        $DB->set_field('questionnaire', 'sid', $sid, ['id' => $copy->id()]);
+        $this->assertTrue(questionnaire::from_instanceid($original->id())->public_realm_locked());
+        $this->assertFalse(questionnaire::from_instanceid($copy->id())->public_realm_locked());
+    }
+
+    /**
      * Asserts is_survey_owner() returns true when questionnaire and survey share course.
      *
      * @covers \mod_questionnaire\questionnaire::is_survey_owner
@@ -490,6 +538,38 @@ final class questionnaire_test extends \advanced_testcase {
         $this->assertCount(1, $q->get_responses(false, 0, 'n'));
         $this->assertCount(1, $q->get_responses(3, 0, 'n'));
         $this->assertCount(0, $q->get_responses(3, 0, 'y'));
+    }
+
+    /**
+     * Asserts get_responses() on the course that owns a public survey counts submitted responses from every course using
+     * it, with or without the responsestats filter.
+     *
+     * @covers \mod_questionnaire\questionnaire::get_responses
+     */
+    public function test_get_responses_filtered_by_status_for_public_master(): void {
+        global $DB;
+        $this->resetAfterTest();
+
+        $generator = $this->getDataGenerator();
+        $qgenerator = $generator->get_plugin_generator('mod_questionnaire');
+        $master = $qgenerator->create_questionnaire(['course' => $generator->create_course()->id]);
+        $DB->set_field('questionnaire_survey', 'realm', 'public', ['id' => $master->surveyid()]);
+        $user = $qgenerator->create_questionnaire(['course' => $generator->create_course()->id]);
+        $DB->set_field('questionnaire', 'sid', $master->surveyid(), ['id' => $user->id()]);
+        foreach ([$master->id(), $user->id()] as $qid) {
+            foreach (['y', 'n'] as $userid => $complete) {
+                $DB->insert_record('questionnaire_response', (object)[
+                    'questionnaireid' => $qid, 'userid' => $userid + 1,
+                    'submitted' => time(), 'complete' => $complete, 'grade' => 0,
+                ]);
+            }
+        }
+
+        $q = questionnaire::from_instanceid($master->id());
+        $this->assertTrue($q->survey_is_public_master());
+        $this->assertCount(2, $q->get_responses(false, 0, ''));
+        $this->assertCount(2, $q->get_responses(false, 0, 'y'));
+        $this->assertCount(0, $q->get_responses(false, 0, 'n'));
     }
 
     // Tests for get_latest_responseid().

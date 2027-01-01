@@ -562,6 +562,32 @@ class questionnaire {
     }
 
     /**
+     * How many other questionnaires use this questionnaire's public survey, when this is the original.
+     *
+     * Deleting the original also deletes the survey, so those questionnaires lose their questions.
+     *
+     * @return int 0 when this is not the original of a public survey.
+     */
+    public function count_public_survey_uses(): int {
+        if (!$this->survey_is_public_master()) {
+            return 0;
+        }
+        return $this->modulerecord?->count_others_for_survey() ?? 0;
+    }
+
+    /**
+     * True if the survey must stay public: this is the original of a public survey that other questionnaires use.
+     *
+     * Making it private would hide their responses from this course, and making it a template would stop their users
+     * answering.
+     *
+     * @return bool
+     */
+    public function public_realm_locked(): bool {
+        return $this->count_public_survey_uses() > 0;
+    }
+
+    /**
      * True if the current course owns this survey (as opposed to using a shared public survey).
      *
      * @return bool
@@ -1436,13 +1462,14 @@ class questionnaire {
      * classes/output/mobile.php::mobile_view_activity_offline.
      *
      * @param int $userid
-     * @param int $sec Section (page) number.
+     * @param int $sec Section (page) number; 0 for all questions. Any other page must exist.
      * @param int $completed Whether the questionnaire has already been completed (1/0).
-     * @param int $rid Existing in-progress response id (0 if none).
+     * @param int $rid Existing in-progress response id; 0 continues the user's latest one, or starts one if there is none.
      * @param int $submit Whether the user is submitting (1/0).
      * @param string $action 'nextpage', 'previouspage', or empty for a plain save.
      * @param array $responses Key/value response data from the app.
      * @return array Result array; may contain 'warnings', 'nextpagenum', or 'response' keys.
+     * @throws \invalid_parameter_exception if the page does not exist.
      */
     public function save_mobile_data(
         int $userid,
@@ -1454,6 +1481,14 @@ class questionnaire {
         array $responses
     ): array {
         $ret = [];
+        // Page 0 means all questions; any other page must exist.
+        if (($sec != 0) && !array_key_exists($sec, $this->questions_by_section_all())) {
+            throw new \invalid_parameter_exception('Invalid page number');
+        }
+        // A save without a response id carries on from the user's response in progress, as the web form does.
+        if (empty($rid)) {
+            $rid = $this->get_latest_responseid($userid);
+        }
         $response = $this->responses()->build_response_from_appdata((object)$responses, $sec, $rid);
         $response->sec = $sec;
         $response->rid = $rid;
@@ -1477,7 +1512,7 @@ class questionnaire {
                 $this->survey->questions()
             );
             if (empty($msg)) {
-                $rid = $this->responses()->response_insert($response, $userid);
+                $rid = $this->submission()->existing_response_action($response, $userid);
             } else {
                 $ret['warnings'] = $msg;
                 $ret['response'] = $response;
